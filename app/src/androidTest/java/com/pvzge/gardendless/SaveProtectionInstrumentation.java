@@ -128,7 +128,13 @@ public class SaveProtectionInstrumentation extends Instrumentation {
         android.util.Log.i("SaveProtectionTest", "Verified old save survived signed update, snapshot verified, native JSON export round-tripped, original game files unchanged");
         captureEvidence("verified");
         runOnMainSync(() -> proceed[0].performClick());
-        waitUntil(45000, () -> clickResourceUpdate(getUiAutomation().getRootInActiveWindow()));
+        waitUntil(45000, () -> {
+            // The system's fullscreen tutorial can own the active window on a fresh emulator.
+            for (AccessibilityWindowInfo window : getUiAutomation().getWindows()) {
+                if (clickResourceUpdate(window.getRoot())) return true;
+            }
+            return clickResourceUpdate(getUiAutomation().getRootInActiveWindow());
+        });
         waitUntil(180000, () -> prefs.getInt("extracted_version", 0) == version);
         String resourceVersion = context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionName
             .replaceFirst("\\.[0-9]+$", "");
