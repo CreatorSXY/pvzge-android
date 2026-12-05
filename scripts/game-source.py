@@ -19,8 +19,13 @@ DESKTOP = {
     'archive': 'https://github.com/Gzh0821/pvzg_site/releases/download/0.16.31/pvzge-0.16.31.zip',
     'digest': 'sha256:5494ff25dd02ac96112772297dfe258ae653adbf3e291d25486a9e917d4137ae',
     'browser_image': 'gaozih/pvzge@sha256:d21f2943325906971c7b2a19a87dc89285728b511e237f4edc54bfcd2d12dbfa',
+    'browser_layer': 'sha256:9885712b461afd674ed92691e8231dd2591b1e97c277ffbfe0dd1f26e1e8fd99',
     'extractor': 'https://github.com/Mas0nShi/tauri-dumper/releases/download/v0.2.2/tauri-dumper-x86_64-unknown-linux-gnu.tar.gz',
     'extractor_digest': 'sha256:229411d45f625537e43f42536da8f2900cb757a2e9b05fab60437f9cc7b2f659',
+}
+BROWSER_SCRIPTS = {
+    'tmpPatch.js': 'sha256:453ef639dea942fbc26f8385fa96c9c80d1221442fbe215a77ba010d2df8f926',
+    'game-screenshot.js': 'sha256:8a5a92a77a95b333bc6ac2ad4104bdd97b1942694878f4cf613a3da20a36ccd0',
 }
 
 
@@ -42,6 +47,32 @@ def download(url, path, digest):
     verify_digest(path, digest)
 
 
+def extract_browser_scripts(destination):
+    token_url = 'https://auth.docker.io/token?service=registry.docker.io&scope=repository:gaozih/pvzge:pull'
+    layer_url = 'https://registry-1.docker.io/v2/gaozih/pvzge/blobs/' + DESKTOP['browser_layer']
+    prefix = 'usr/share/nginx/html/'
+    with urllib.request.urlopen(token_url, timeout=30) as response:
+        token = json.load(response)['token']
+    request = urllib.request.Request(layer_url)
+    request.add_unredirected_header('Authorization', 'Bearer ' + token)
+    pending = BROWSER_SCRIPTS.copy()
+    with urllib.request.urlopen(request, timeout=60) as response, tarfile.open(fileobj=response, mode='r|gz') as layer:
+        for entry in layer:
+            path = entry.name.removeprefix('./')
+            if not path.startswith(prefix):
+                continue
+            name = path.removeprefix(prefix)
+            if name not in pending or not entry.isfile() or entry.size > 1024 * 1024:
+                continue
+            target = destination / name
+            with layer.extractfile(entry) as source, target.open('wb') as output:
+                shutil.copyfileobj(source, output)
+            verify_digest(target, pending.pop(name))
+            if not pending:
+                return
+    raise ValueError('Pinned web scripts missing: ' + ', '.join(pending))
+
+
 def prepare_desktop(root, browser):
     info = json.loads((root / 'app-info.json').read_text(encoding='utf-8'))
     version = info.get('Version')
@@ -53,7 +84,7 @@ def prepare_desktop(root, browser):
     entry = '<script type="module"'
     if html.count(title) != 1 or html.count(entry) != 1:
         raise ValueError('Unrecognized desktop HTML bootstrap')
-    for name in ('tmpPatch.js', 'game-screenshot.js'):
+    for name in BROWSER_SCRIPTS:
         shutil.copyfile(browser / name, root / name)
     # The desktop bundle still starts Cocos itself. Supply the official web APIs first.
     html = html.replace(title, f'<title>PvZ2 Gardendless | {version}</title>')
@@ -93,15 +124,7 @@ def extract(destination, local_archive=None):
         subprocess.run([tool, 'extract', executable, '-o', root, '--quiet'], check=True, stdout=sys.stderr)
         executable.unlink()
         (root / 'tauri-dumper.manifest.json').unlink(missing_ok=True)
-        image = DESKTOP['browser_image']
-        subprocess.run(['docker', 'pull', '--platform', 'linux/amd64', image], check=True, stdout=sys.stderr)
-        container = subprocess.check_output(['docker', 'create', '--platform', 'linux/amd64', image], text=True).strip()
-        try:
-            for name in ('tmpPatch.js', 'game-screenshot.js'):
-                subprocess.run(['docker', 'cp', f'{container}:/usr/share/nginx/html/{name}', work / name], check=True,
-                               stdout=sys.stderr)
-        finally:
-            subprocess.run(['docker', 'rm', container], check=True, stdout=subprocess.DEVNULL)
+        extract_browser_scripts(work)
         version = prepare_desktop(root, work)
         root.rename(destination)
         return version

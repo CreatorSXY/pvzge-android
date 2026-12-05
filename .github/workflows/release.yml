@@ -133,7 +133,6 @@ jobs:
         run: |
           # These are generated build inputs in this disposable runner, not user data.
           rm -rf ../pvzge_web/docs app/src/main/assets/pvzge_web.zip
-          docker image prune --all --force
           bash scripts/test-save-upgrade.sh
       - name: Save Android upgrade evidence
         if: always() && steps.source.outputs.build == 'true'

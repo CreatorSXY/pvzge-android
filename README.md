@@ -30,7 +30,7 @@ New installations start with the bundled resources. Existing installations can i
 
 ## Build locally
 
-Use an x86-64 Linux machine with Python 3.11+, Docker, JDK 17, and Android SDK 35. Choose an unused destination for extraction.
+Use an x86-64 Linux machine with Python 3.11+, JDK 17, and Android SDK 35. Choose an unused destination for extraction.
 
 ```sh
 python3 scripts/game-source.py > build-source.json
