@@ -56,7 +56,8 @@ const server=http.createServer((req,res)=>{
   if(process.env.PVZ_SERVE_CLIENT==='1'){console.log('Interactive test game: '+origin);return;}
   const browser=await chromium.launch({executablePath:process.env.PVZ_CHROME || '/usr/bin/google-chrome',
     args:process.env.PVZ_GPU==='hardware'?['--no-sandbox']:['--no-sandbox','--enable-unsafe-swiftshader','--use-angle=swiftshader']});
-  const context=await browser.newContext({viewport:{width:1280,height:800},deviceScaleFactor:2,hasTouch:true,isMobile:true});
+  // Software WebGL on CI needs enough frames to exercise the engine's timed input paths.
+  const context=await browser.newContext({viewport:{width:1280,height:800},deviceScaleFactor:1,hasTouch:true,isMobile:true});
   const page=await context.newPage();
   const logs=[];
   page.on('pageerror',e=>logs.push({type:'pageerror',text:String(e)}));

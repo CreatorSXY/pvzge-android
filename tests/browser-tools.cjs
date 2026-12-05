@@ -139,7 +139,15 @@ async function verifyTools(page, startFinger, moveFinger, endFinger) {
     // This time the original timer ends while the triggering contact is still down.
     await waitForPowerupEnd();
     await page.evaluate(()=>__toolCheck.makeSun());
-    await page.waitForFunction(()=>__toolCheck.drop.collectable() && __toolCheck.drop.collectable_after(),null,{timeout:10000});
+    await page.waitForFunction(()=>__toolCheck.drop.collectable() && __toolCheck.drop.collectable_after(),null,{timeout:20000})
+      .catch(async error=>{
+        const state = await page.evaluate(()=>{
+          const f = __toolCheck;
+          return { collected:f.drop.collected, active:f.drop.node.activeInHierarchy,
+            gameStarted:f.ui.gameStarted, tool:f.ui.index, contacts:PvzInput.state() };
+        });
+        throw Error('Sun fixture did not remain available after '+button+': '+JSON.stringify(state),{cause:error});
+      });
     const pickup = await page.evaluate(()=>{
       const f = __toolCheck;
       return { point:f.lawnCss(f.drop.node.worldPosition), sun:f.sun.Value };
