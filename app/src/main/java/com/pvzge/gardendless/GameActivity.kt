@@ -269,7 +269,6 @@ class GameActivity : AppCompatActivity() {
             extractionDialog?.dismiss()
             extractionDialog = null
             extraction.onSuccess {
-                webView.clearCache(true)
                 setupWebview()
                 showExtractionNotification()
             }.onFailure {
@@ -318,6 +317,11 @@ class GameActivity : AppCompatActivity() {
     private fun setupWebview() {
         // Attach the WebView only after any required save snapshot/export has completed.
 
+        val resourceVersion = runCatching { GameResources.version(File(filesDir, "pvzge_web")) }.getOrNull()
+        if (resourceVersion != null && prefs.getString("web_resource_cache_version", null) != resourceVersion) {
+            webView.clearCache(true)
+            prefs.edit().putString("web_resource_cache_version", resourceVersion).apply()
+        }
         (webView.parent as? android.view.ViewGroup)?.removeView(webView)
         webView.visibility = View.VISIBLE
         webView.clearHistory()

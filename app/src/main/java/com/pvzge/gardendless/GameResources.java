@@ -7,6 +7,7 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.Comparator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -44,7 +45,7 @@ final class GameResources {
         File current = new File(files, "pvzge_web");
         File previous = new File(files, "pvzge_web_backup");
         if (!current.exists() && previous.isDirectory()) {
-            Files.move(previous.toPath(), current.toPath());
+            Files.move(previous.toPath(), current.toPath(), StandardCopyOption.ATOMIC_MOVE);
         }
     }
 
@@ -77,8 +78,8 @@ final class GameResources {
                 throw new IOException("Incomplete or mismatched game archive");
             }
             remove(previous);
-            if (Files.exists(current)) Files.move(current, previous);
-            Files.move(staging, current);
+            if (Files.exists(current)) Files.move(current, previous, StandardCopyOption.ATOMIC_MOVE);
+            Files.move(staging, current, StandardCopyOption.ATOMIC_MOVE);
         } catch (IOException | RuntimeException failure) {
             try {
                 recover(files);
