@@ -58,11 +58,11 @@ jobs:
           Path('build-source.json').write_text(json.dumps(source, indent=2))
           Path('release-notes.md').write_text(
               'Game version: ' + game + '\n\n'
-              'Independent multi-contact input: drag separate cards with separate fingers; ending one contact preserves surviving contacts. Tap-card then tap-lawn uses the latest tapped card. Two fingers no longer imply right-click or scroll.\n\n'
+              'Independent multi-contact input: drag separate cards with separate fingers; ending one contact preserves surviving contacts. Tap-card then tap-lawn uses the latest tapped card. World selection, Settings and the decoding puzzle have scoped two-finger gestures.\n\n'
               'Verified in the official game with browser touch input: first-tap planting, three different simultaneous card drags, independent pickup while a plant is held, shared resource guards, and two built-in UI buttons with exactly one click each. Android compilation/lint and signed 20004 upgrade/export checks passed. Samsung Tab S10+ verification remains pending.\n\n'
               'Full-resolution rendering is retained. The game draws one primary planting preview and shares sun/cooldowns/occupancy. Special minigames with their own shared drag objects remain unverified.\n\n'
               'Built and tested in ' + run['html_url'] + '. This release publishes that exact APK without rebuilding.\n\n'
-              'Save protection: before opening the game after an upgrade, create and verify a private snapshot, then require an all-player JSON export to a location outside the app. The exported document is read back and checked before continuing. Existing installed game resources are retained.\n\n'
+              'Save protection: before opening the game after an upgrade, create and verify a private snapshot, then require an all-player JSON export to a location outside the app. The exported document is read back and checked before continuing. After export verification, players can install a newer bundled game or keep the installed game resources.\n\n'
               'The game export button now handles Blob downloads, including immediate URL revocation. Back → Export all players provides a native export path.\n\n'
               'A signed upgrade from the actual 20004 APK is tested in an Android emulator using a seeded WebView save. This does not back up your device, and the first snapshot can only happen after installing the update. Do not uninstall or clear app data. Real-device verification remains pending.\n')
           with open(os.environ['GITHUB_ENV'], 'a') as out:

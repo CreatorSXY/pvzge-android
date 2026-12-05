@@ -5,6 +5,11 @@ plugins {
     alias(libs.plugins.kotlin.android)
 }
 
+val gameDir = rootProject.file("../pvzge_web/docs")
+val bundledGameVersion = gameDir.resolve("index.html").takeIf { it.isFile }?.readText()?.let {
+    Regex("""<title>[^<]*?\|\s*([0-9]+\.[0-9]+\.[0-9]+)(?:\s|<)""").find(it)?.groupValues?.get(1)
+}.orEmpty()
+
 android {
     namespace = "com.pvzge.gardendless"
     compileSdk = 35
@@ -36,6 +41,7 @@ android {
         testInstrumentationRunner = "com.pvzge.gardendless.SaveProtectionInstrumentation"
         versionCode = 1
         versionName = "0.10.0"
+        buildConfigField("String", "GAME_RESOURCE_VERSION", "\"$bundledGameVersion\"")
     }
 
     buildFeatures {
@@ -70,7 +76,6 @@ android {
 val createGameZip by tasks.registering(Zip::class) {
     group = "game"
     description = "Creates pvzge_web.zip from ../pvzge_web/docs (run once, ~2 min)"
-    val gameDir = rootProject.file("../pvzge_web/docs")
     from(gameDir)
     doFirst {
         require(gameDir.resolve("index.html").isFile && gameDir.resolve("assets").isDirectory) {

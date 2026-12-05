@@ -30,7 +30,7 @@ jobs:
         run: |
           node --test tests/*.test.cjs
           python3 -m unittest discover -s tests -p 'test_*.py'
-      - name: Resolve official game image and compare release
+      - name: Resolve official game source and compare release
         id: source
         env:
           GH_TOKEN: ${{ github.token }}
@@ -58,19 +58,12 @@ jobs:
                       previous = json.load(r)
           build = source != previous or os.environ['GITHUB_EVENT_NAME'] == 'workflow_dispatch'
           with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
-              out.write('build=' + str(build).lower() + '\nimage=' + source['image'] + '\n')
+              out.write('build=' + str(build).lower() + '\n')
           PY
-      - name: Extract official web game without running the image
+      - name: Extract the verified official game assets
         if: steps.source.outputs.build == 'true'
-        env:
-          GAME_IMAGE: ${{ steps.source.outputs.image }}
         run: |
-          docker pull --platform linux/amd64 "$GAME_IMAGE"
-          container=$(docker create --platform linux/amd64 "$GAME_IMAGE")
-          trap 'docker rm "$container"' EXIT
-          mkdir -p ../pvzge_web/docs
-          docker cp "$container:/usr/share/nginx/html/." ../pvzge_web/docs/
-          python3 scripts/game-source.py --validate ../pvzge_web/docs > game-version.txt
+          python3 scripts/game-source.py --extract ../pvzge_web/docs > game-version.txt
           node scripts/check-touch-contract.cjs ../pvzge_web/docs/assets/main/index.js
       - name: Verify tap and drag in the official game
         if: steps.source.outputs.build == 'true'
@@ -94,10 +87,11 @@ jobs:
         if: steps.source.outputs.build == 'true'
         run: |
           mkdir -p /tmp/pvzge-tests
-          javac -d /tmp/pvzge-tests app/src/main/java/com/pvzge/gardendless/{UpdateVersion,RenderSize,SaveSnapshot}.java tests/{UpdateVersionTest,RenderSizeTest,SaveSnapshotTest}.java
+          javac -d /tmp/pvzge-tests app/src/main/java/com/pvzge/gardendless/{UpdateVersion,RenderSize,SaveSnapshot,GameResources}.java tests/{UpdateVersionTest,RenderSizeTest,SaveSnapshotTest,GameResourcesTest}.java
           java -cp /tmp/pvzge-tests com.pvzge.gardendless.UpdateVersionTest
           java -cp /tmp/pvzge-tests com.pvzge.gardendless.RenderSizeTest
           java -cp /tmp/pvzge-tests com.pvzge.gardendless.SaveSnapshotTest
+          java -cp /tmp/pvzge-tests com.pvzge.gardendless.GameResourcesTest
       - name: Set Android build version
         id: version
         if: steps.source.outputs.build == 'true'
@@ -163,7 +157,7 @@ jobs:
           game = Path('game-version.txt').read_text().strip()
           Path('release-notes.md').write_text(
               'Game version: ' + game + '\n\n'
-              'Official web game extracted from `'+source['image']+'`.\n\n'
+              'Official game assets extracted from ['+game+']('+source['archive']+').\n\n'
               'Android changes: direct game-level card selection and planting; drag preview with placement on release; full-resolution rendering.\n\n'
               'Official-game browser checks passed: tap-to-select, first-tap planting, drag preview, release-to-plant, original sun cost, and zero synthetic mouse presses for planting. Samsung Tab S10+ verification is still required.\n\n'
               'Export your save before updating.\n')

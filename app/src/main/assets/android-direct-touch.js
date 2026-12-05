@@ -4,8 +4,11 @@
     if (window.PvzDirectTouch) return;
     var engine = null;
     var refs = {};
-    var held = new Set(), foreground = null, armed = null, armedTool = null, contacts = new Map(), drops = new Set();
+    var held = new Set(), foreground = null, armed = null, contacts = new Map(), drops = new Set();
     var freeUses = new WeakMap();
+    var toolsByUI = new WeakMap();
+    var plantFoodIndex = -3;
+    var powerupIndex = -5;
     var mice = new Map(), mouseForeground = null;
     var selectionFields = ['index', 'currentCF', 'currentFreeCF', 'currentDroppedPlantCard',
         'willCostSun', 'currentPlantStartingHeight'];
@@ -19,17 +22,19 @@
         'chunks:///_virtual/NodePools.ts': ['destroyNodeArrayPooly', 'destroyPooly'],
         'chunks:///_virtual/Conveyor.ts': ['Conveyor'],
         'chunks:///_virtual/dropping.ts': ['dropping'],
+        'chunks:///_virtual/PowerupFingers.ts': ['PowerupFingers'],
         'chunks:///_virtual/WorldMapChooser.ts': ['WorldMapChooser'],
         'chunks:///_virtual/SettingWindow.ts': ['SettingWindow'],
         'chunks:///_virtual/ArcadeDecodingPlants.ts': ['ArcadeDecodingPlants']
     };
-    function usable(ui) {
+    function playable(ui) {
         var level = refs.LevelPlay && refs.LevelPlay.component;
         return !!(engine && refs.Mouse && refs.Square && refs.Square.component && ui &&
             ui.node && ui.node.activeInHierarchy && level && level.node && level.node.activeInHierarchy &&
-            (ui.gameStarted || level.lastStandPrepareStarted) && !ui.paused && !ui.indexLocked &&
+            (ui.gameStarted || level.lastStandPrepareStarted) && !ui.paused &&
             !ui.uiHidden && !level.gameLost && !level.gameOver && !level.gameWon);
     }
+    function usable(ui) { return playable(ui) && !ui.indexLocked; }
     function selected(ui) { return ui.index >= 0 && ui.index <= 8 && !!ui.currentCF; }
     function position(p) {
         var canvas = document.getElementById('GameCanvas');
@@ -67,14 +72,15 @@
         return chooser && hitNode(chooser.wheelListener, position(p))
             ? { kind: 'worlds', scene: scene, owner: chooser, target: chooser } : null;
     }
-    function locate(ui, p) {
+    function locate(ui, p, from) {
         var M = refs.Mouse, S = refs.Square;
         var point = position(p);
         M._position = new engine.Vec2(point.x, point.y);
-        // Teleporting the shared display cursor between fingers is not a swept path.
+        // Only a continued power-up press may give the shared cursor a swept path.
+        var previous = from ? position(from) : point;
         var component = ui.mouse && ui.mouse.getComponent && ui.mouse.getComponent(refs.Mouse);
-        if (component) component.oldMousePos = new engine.Vec2(point.x, point.y);
-        if (refs.LineSegment) M.moveLine = line(point, point);
+        if (component) component.oldMousePos = new engine.Vec2(previous.x, previous.y);
+        if (refs.LineSegment) M.moveLine = line(previous, point);
         if (ui.mouse) ui.mouse.worldPosition = new engine.Vec3(point.x, point.y, 0);
         if (ui.plantInHandLayer) ui.plantInHandLayer.worldPosition = new engine.Vec3(point.x, point.y, 0);
         var world = M.position;
@@ -120,6 +126,46 @@
         return value;
     }
     function apply(ui, value) { selectionFields.forEach(function (key) { ui[key] = value[key]; }); }
+    function toolState(ui) {
+        var level = refs.LevelPlay && refs.LevelPlay.component;
+        var state = toolsByUI.get(ui);
+        if (!state || state.level !== level) {
+            state = { level: level, revision: 0, selection: !state && ui.index < -1 ? snapshot(ui) : null };
+            toolsByUI.set(ui, state);
+        }
+        return state;
+    }
+    function recordToolChange(ui, previousIndex, state) {
+        if (previousIndex === ui.index || (previousIndex >= -1 && ui.index >= -1)) return;
+        state.revision++;
+        state.selection = ui.index < -1 ? snapshot(ui) : null;
+        if (armed && armed.ui === ui) armed = null;
+        var powerup = refs.PowerupFingers && refs.PowerupFingers.component;
+        if (previousIndex === powerupIndex && powerup && powerup.mousePushed &&
+            typeof powerup.onMouseUp === 'function') powerup.onMouseUp();
+    }
+    function syncToolState(ui) {
+        var state = toolState(ui);
+        // Some game actions set index directly before calling tryChangingIndex.
+        recordToolChange(ui, state.selection ? state.selection.index : -1, state);
+        return state;
+    }
+    function neutralSelection() {
+        return { index: -1, currentCF: null, currentFreeCF: null, currentDroppedPlantCard: null,
+            willCostSun: 0, currentPlantStartingHeight: 0 };
+    }
+    function installToolTracking(Type) {
+        if (!Type || !Type.prototype || Type.prototype.__pvzToolTracking) return;
+        var changeIndex = Type.prototype.tryChangingIndex;
+        if (typeof changeIndex !== 'function') return;
+        Type.prototype.tryChangingIndex = function () {
+            var state = toolState(this), revision = state.revision, previousIndex = this.index;
+            var result = changeIndex.apply(this, arguments);
+            if (state.revision === revision) recordToolChange(this, previousIndex, state);
+            return result;
+        };
+        Type.prototype.__pvzToolTracking = true;
+    }
     function valid(token) {
         return !!(token && !token.cancelled && usable(token.ui) && refs.UIInGame.component === token.ui &&
             refs.LevelPlay.component === token.level && token.card && token.card.node.activeInHierarchy &&
@@ -142,24 +188,38 @@
         }
         locate(ui, token.last);
     }
-    function restore(ui) {
+    function restore(ui, scopedToken) {
+        if (usable(ui) && toolState(ui).selection) {
+            if (!restoreMouse(ui, scopedToken)) ui.mouseDown = false;
+            return;
+        }
         var next = valid(foreground) && held.has(foreground) ? foreground : null;
         held.forEach(function (token) { if (!next && valid(token)) next = token; });
         if (!next && valid(armed)) next = armed;
         foreground = next && held.has(next) ? next : null;
         if (next) activate(next, true);
         else if (usable(ui)) {
-            if (restoreMouse(ui)) return;
+            if (restoreMouse(ui, scopedToken)) return;
             if (selected(ui)) ui.tryChangingIndex(-1);
-            if (armedTool && armedTool.ui === ui) { apply(ui, armedTool.selection); locate(ui, armedTool.last); }
         }
     }
-    function restoreMouse(ui) {
-        var next = mouseForeground && mice.get(mouseForeground.id) === mouseForeground && mouseForeground.ui === ui ? mouseForeground : null;
-        mice.forEach(function (token) { if (!next && token.ui === ui && token.last) next = token; });
-        if (!next || !next.last) return false;
+    function expiredToolContact(token, state) {
+        return token.selection.index < -1 && token.revision !== state.revision;
+    }
+    function restoreMouse(ui, scopedToken) {
+        var state = toolState(ui), tool = state.selection;
+        function canRestore(token) {
+            return token && token.ui === ui && token.toolState === state && token.last &&
+                token.revision === state.revision && (!tool || token.selection.index === tool.index);
+        }
+        var next = canRestore(mouseForeground) && mice.get(mouseForeground.id) === mouseForeground ? mouseForeground : null;
+        mice.forEach(function (token) { if (!next && canRestore(token)) next = token; });
+        if (tool) apply(ui, tool);
+        if (!next) return false;
         mouseForeground = next;
-        apply(ui, next.selection); ui.mouseDown = next.down; locate(ui, next.last);
+        if (!tool) apply(ui, next.selection);
+        ui.mouseDown = next.down;
+        if (next !== scopedToken) locate(ui, next.last);
         return true;
     }
     function canSpend(token) {
@@ -291,6 +351,7 @@
     }
     var api = {
         installEngine: function (cc) {
+            if (!cc || engine === cc) return;
             engine = cc;
             if (cc.director && cc.Director) cc.director.on(cc.Director.EVENT_BEFORE_UPDATE, function () {
                 held.forEach(function (token) { if (!valid(token)) { token.cancelled = true; held.delete(token); } });
@@ -313,7 +374,10 @@
                             else if (key && typeof key === 'object' && key[symbol]) refs[symbol] = key[symbol];
                         });
                         if (refs.dropping) installDrops(refs.dropping);
-                        if (refs.UIInGame) installPreview(refs.UIInGame);
+                        if (refs.UIInGame) {
+                            installPreview(refs.UIInGame);
+                            installToolTracking(refs.UIInGame);
+                        }
                         return result;
                     }, context);
                 });
@@ -346,11 +410,19 @@
         begin: function (p, id) {
             var ui = refs.UIInGame && refs.UIInGame.component;
             if (!usable(ui)) return null;
+            var tool = syncToolState(ui).selection;
             if (!held.size && armed && (ui.index !== armed.index || ui.currentCF !== armed.card)) armed = null;
+            if (tool && tool.index === plantFoodIndex) {
+                locate(ui, p);
+                var seed = cardAt(ui);
+                // The original seed card press calls CardUIUpper.clearCool before selecting the card.
+                if (seed && seed.index < 8) return null;
+            }
             if (collectAt(p)) return { kind: 'collect', ui: ui, level: refs.LevelPlay.component, cancelled: false };
             var cell = locate(ui, p);
             var hit = cardAt(ui), card = hit && hit.index;
             if (hit) {
+                if (tool && held.size) return null;
                 var value;
                 var upper = ui.cards.cardsUIUpper && ui.cards.cardsUIUpper[card];
                 if (upper && typeof upper.cardUpdate === 'function') upper.cardUpdate(0);
@@ -358,7 +430,8 @@
                     if (hit.dropped) hit.dropped.choose();
                     else if (hit.conveyor) hit.conveyor.chooseCard(hit.card, hit.card.ca);
                     else ui.tryChangingIndex(card);
-                    value = snapshot(ui); armed = null; armedTool = null;
+                    if (tool) syncToolState(ui);
+                    value = snapshot(ui); armed = null;
                 }
                 else {
                     value = snapshot(ui); value.index = card;
@@ -372,6 +445,7 @@
                 if (value.index !== card || !valid(token) || !canSpend(token)) { token.cancelled = true; return token; }
                 held.add(token); foreground = token; activate(token, true); return token;
             }
+            if (tool) return null;
             var choice = valid(armed) ? armed.selection : !held.size && selected(ui) ? snapshot(ui) : null;
             if (cell && choice) {
                 var lawn = tokenFor(ui, Object.assign({}, choice), p, false, id);
@@ -384,12 +458,14 @@
             if (token.cancelled) return;
             if (token.kind === 'collect') { if (usable(token.ui) && refs.LevelPlay.component === token.level) collectAt(p); return; }
             if (!valid(token)) { api.cancel(token); return; }
+            if (syncToolState(token.ui).selection) { token.last = p; return; }
             token.last = p; foreground = token; activate(token, true);
         },
         end: function (token, p, dragged) {
             if (token.cancelled) return false;
             if (token.kind === 'collect') { api.move(token, p); token.cancelled = true; return false; }
             var allowed = valid(token); held.delete(token);
+            if (allowed) syncToolState(token.ui);
             token.cancelled = true;
             if (!allowed) { restore(token.ui); return false; }
             token.last = p;
@@ -416,7 +492,10 @@
         cancel: function (token) {
             if (!token) return;
             token.cancelled = true; held.delete(token);
-            if (token.ui) restore(token.ui);
+            if (token.ui) {
+                if (usable(token.ui) && refs.UIInGame.component === token.ui) syncToolState(token.ui);
+                restore(token.ui);
+            }
         },
         setContacts: function (points) {
             var next = new Map();
@@ -435,13 +514,15 @@
         },
         mouseToken: function (id) {
             var ui = refs.UIInGame && refs.UIInGame.component;
-            var tool = armedTool && armedTool.ui === ui ? armedTool.selection : null;
+            var state = ui && syncToolState(ui), tool = state && state.selection;
             var value = ui && Object.assign({}, tool || snapshot(ui));
-            if (value && held.size && !tool) { value.index = -1; value.currentCF = null; value.willCostSun = 0; }
-            var token = { id: id, ui: ui, selection: value, down: false, first: true, nativeTouch: nativeTouchSupported() };
+            if (value && held.size && !tool) value = neutralSelection();
+            var token = { id: id, ui: ui, selection: value, toolState: state, revision: state && state.revision,
+                down: false, first: true, nativeTouch: nativeTouchSupported() };
             mice.set(id, token); return token;
         },
         mouseAction: function (token, p, fn) {
+            var previousPoint = token && token.last;
             if (token) {
                 token.last = p;
                 if (token.ending) mice.delete(token.id);
@@ -449,20 +530,30 @@
             }
             return mouseDispatch(token, function () {
                 var ui = refs.UIInGame && refs.UIInGame.component;
-                if (!token || !usable(ui)) { if (!token || token.ui === ui) fn(); return; }
+                if (!token) { fn(); return; }
                 if (token.ui !== ui) return;
+                if (!ui) { fn(); return; }
+                var state = syncToolState(ui);
+                if (token.toolState !== state || expiredToolContact(token, state)) return;
+                if (!playable(ui)) { fn(); return; }
                 var down = ui.mouseDown, cool = ui.MouseClickCoolingDown, listen = ui.MouseListenOffThisTick;
                 try {
-                    apply(ui, token.selection); ui.mouseDown = token.down;
+                    apply(ui, token.revision === state.revision ? token.selection : neutralSelection());
+                    ui.mouseDown = token.down;
                     if (token.first) { ui.MouseClickCoolingDown = 0; ui.MouseListenOffThisTick = false; token.first = false; }
-                    locate(ui, p); fn(); token.selection = snapshot(ui); token.down = ui.mouseDown;
-                    if (!held.size) armed = selected(ui) ? tokenFor(ui, token.selection, p, false, token.id) : null;
-                    if (ui.index < -1) { armedTool = { ui: ui, selection: token.selection, last: p }; armed = null; }
-                    else if (!held.size) armedTool = null;
+                    var revision = state.revision, previousIndex = ui.index;
+                    // Snow and toss use the engine's mouse sweep, limited to this finger.
+                    locate(ui, p, previousIndex === powerupIndex && !token.ending ? previousPoint : null);
+                    fn();
+                    if (state.revision === revision) recordToolChange(ui, previousIndex, state);
+                    if (!held.size && !state.selection && (token.revision === revision || state.revision !== revision)) {
+                        armed = selected(ui) ? tokenFor(ui, snapshot(ui), p, false, token.id) : null;
+                    }
+                    token.selection = snapshot(ui); token.down = ui.mouseDown; token.revision = state.revision;
                 } finally {
                     ui.mouseDown = down; ui.MouseClickCoolingDown = cool; ui.MouseListenOffThisTick = listen;
-                    if (held.size || valid(armed)) restore(ui);
-                    else if (!restoreMouse(ui)) ui.mouseDown = false;
+                    if (held.size || valid(armed)) restore(ui, token);
+                    else if (!restoreMouse(ui, token)) ui.mouseDown = false;
                 }
             });
         },

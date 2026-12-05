@@ -24,25 +24,17 @@ APK 0.16.24.20012 passed an API 35 emulator test installing the actual 20004 rel
 
 ## Game updates
 
-The old `Gzh0821/pvzge_web` endpoint currently returns 404. This fork follows the official `gaozih/pvzge:latest` Docker image linked by the official website instead. The daily workflow resolves an immutable Linux/amd64 image digest, compares it and the wrapper commit to the last release, extracts the web files without running the container, validates the game layout/engine bootstrap, runs checks, and builds an APK for review. Public releases require manually selecting the Publish option; scheduled runs do not publish. Same-version game changes are detected by digest. Android releases use `GAME_VERSION.BUILD_NUMBER` so wrapper-only updates can also be offered in-app.
+The build uses the official **0.16.31** desktop release, whose archive hash is pinned in `scripts/game-source.py`. It extracts only the frontend, without running the Windows executable. The compatible browser platform scripts come from a pinned official Docker image. Build provenance records both sources. Manual review is required to change the pinned version or publish an APK.
 
-This follows the **official Docker publication**, whose timing may differ from the live website. Unknown game layouts or failed checks stop publishing. The workflow must be enabled in this fork's Actions tab. The APK contains the game resources for offline play.
-
-In this save-protection release, existing installations deliberately retain their extracted game resources; rebuilding the APK with newer bundled resources does not automatically replace those installed files. Fresh installations use the bundle in the APK. Resource upgrades for existing installations need a separate backup-aware update path.
+New installations start with the bundled resources. Existing installations can install a newer bundle after the app verifies its private snapshot and the exported all-player JSON. Choosing Later opens the existing resources. An interrupted resource swap restores the previous directory on the next launch. The WebView's save origin and storage are preserved.
 
 ## Build locally
 
-Requires JDK 17, Android SDK 35 and Docker (for extracting the official game bundle).
+Use an x86-64 Linux machine with Python 3.11+, Docker, JDK 17, and Android SDK 35. Choose an unused destination for extraction.
 
 ```sh
 python3 scripts/game-source.py > build-source.json
-# Use the immutable image value in build-source.json:
-docker pull gaozih/pvzge@sha256:...
-container=$(docker create gaozih/pvzge@sha256:...)
-mkdir -p ../pvzge_web/docs
-docker cp "$container:/usr/share/nginx/html/." ../pvzge_web/docs/
-docker rm "$container"
-python3 scripts/game-source.py --validate ../pvzge_web/docs
+python3 scripts/game-source.py --extract ../pvzge_web/docs
 ./gradlew assembleDebug
 ```
 

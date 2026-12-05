@@ -25,7 +25,8 @@ public class SaveProtectionInstrumentation extends Instrumentation {
     private String phase;
     private static final String ORIGIN = "https://appassets.androidplatform.net/index.html";
     private static final String SAVE = "[{\"name\":\"存档保护测试\",\"fixture\":\"before-upgrade-20004\",\"progress\":42}]";
-    private static final String ORIGINAL_GAME = "<html><script>localStorage.clear();window.gameWasExecuted=true;</script></html>";
+    private static final String ORIGINAL_GAME = "<html><title>PvZ2 Gardendless Online | 0.16.24</title>"
+        + "<script>localStorage.clear();window.gameWasExecuted=true;</script></html>";
 
     @Override public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
@@ -126,6 +127,15 @@ public class SaveProtectionInstrumentation extends Instrumentation {
         require(ORIGINAL_GAME.equals(read(new FileInputStream(gameFile()))), "Existing game resources changed");
         android.util.Log.i("SaveProtectionTest", "Verified old save survived signed update, snapshot verified, native JSON export round-tripped, original game files unchanged");
         captureEvidence("verified");
+        runOnMainSync(() -> proceed[0].performClick());
+        waitUntil(45000, () -> clickResourceUpdate(getUiAutomation().getRootInActiveWindow()));
+        waitUntil(180000, () -> prefs.getInt("extracted_version", 0) == version);
+        String resourceVersion = context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionName
+            .replaceFirst("\\.[0-9]+$", "");
+        require(read(new FileInputStream(gameFile())).contains("PvZ2 Gardendless | " + resourceVersion),
+            "Installed resource version differs from the APK");
+        require(SAVE.equals(read(context.getContentResolver().openInputStream(uri))), "Verified export changed during resource installation");
+        captureEvidence("resource-upgraded");
         runOnMainSync(activity::finish);
     }
     private File gameFile() { return new File(getTargetContext().getFilesDir(), "pvzge_web/index.html"); }
@@ -151,6 +161,16 @@ public class SaveProtectionInstrumentation extends Instrumentation {
             }
         }
         for (int i = 0; i < node.getChildCount(); i++) if (clickSave(node.getChild(i))) return true;
+        return false;
+    }
+    private boolean clickResourceUpdate(AccessibilityNodeInfo node) {
+        if (node == null) return false;
+        if ("android:id/button1".equals(node.getViewIdResourceName())
+                && getTargetContext().getPackageName().contentEquals(node.getPackageName()) && node.isEnabled()
+                && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true;
+        for (int i = 0; i < node.getChildCount(); i++) {
+            if (clickResourceUpdate(node.getChild(i))) return true;
+        }
         return false;
     }
     private void captureEvidence(String label) {

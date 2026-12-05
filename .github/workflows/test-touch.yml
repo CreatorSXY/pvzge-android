@@ -9,15 +9,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: Extract input-related scripts from official image
-        run: |
-          python3 scripts/game-source.py > source.json
-          image=$(python3 -c 'import json;print(json.load(open("source.json"))["image"])')
-          docker pull --platform linux/amd64 "$image"
-          container=$(docker create --platform linux/amd64 "$image")
-          trap 'docker rm "$container"' EXIT
-          mkdir -p ../pvzge_web/docs
-          docker cp "$container:/usr/share/nginx/html/." ../pvzge_web/docs/
+      - name: Extract the verified official game assets
+        run: python3 scripts/game-source.py --extract ../pvzge_web/docs
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

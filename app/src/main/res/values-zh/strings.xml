@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="update_title">发现新版本</string>
+    <string name="game_resource_update_message">存档导出已验证。可以安装 v%1$s 游戏资源，也可以继续使用已安装的版本。</string>
     <string name="update_warning">游戏有新版本可用。更新后存档可能不兼容，请在继续前导出存档备份！</string>
     <string name="update_continue">更新</string>
     <string name="update_later">稍后</string>
@@ -45,10 +46,11 @@
     <string name="save_protection_title">先保护现有存档</string>
     <string name="save_snapshot_working">正在建立并核验本机快照；尚未打开游戏存储…</string>
     <string name="save_snapshot_failed">本机快照未能完成。尚未打开游戏，也未替换游戏文件。请检查剩余空间后重试。</string>
-    <string name="save_protection_message">本机快照已核验。请把全部玩家存档导出为 JSON，保存到你选择的位置。导出文件读取核验成功前，不会进入游戏；现有游戏资源会保留。</string>
+    <string name="save_protection_message">本机快照已核验。请把全部玩家存档导出为 JSON，保存到你选择的位置。导出文件读取核验成功前，不会进入游戏；在你选择安装新资源前，已安装的游戏资源会保留。</string>
     <string name="save_export_all">导出全部玩家存档（.json）</string>
+    <string name="save_continue_protected">继续</string>
     <string name="save_continue_existing">继续使用原游戏文件</string>
-    <string name="save_protection_verified">JSON 存档已保存，并已重新读取核验。现在可以继续使用原游戏文件。请妥善保留导出的文件。</string>
+    <string name="save_protection_verified">JSON 存档已保存，并已重新读取核验。现在可以继续。请妥善保留导出的文件。</string>
     <string name="save_not_found">未读到可导出的玩家存档，没有创建新存档。请保留应用，以便检查本机保护快照。</string>
     <string name="game_menu">游戏菜单</string>
     <string name="save_choose_external">请选择“下载”或“文档”等游戏外的位置。“游戏文件”目录不能作为独立备份。</string>

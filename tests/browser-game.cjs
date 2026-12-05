@@ -2,6 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
+const { verifyTools } = require('./browser-tools.cjs');
 const { chromium } = require(process.env.PVZ_PLAYWRIGHT_PATH || 'playwright');
 const root = path.resolve(process.env.PVZ_GAME_DIR || '../pvzge_web/docs');
 const output = path.resolve(process.env.PVZ_BROWSER_OUTPUT || 'work/browser-results');
@@ -44,7 +45,10 @@ const server=http.createServer((req,res)=>{
     if(!/\bcc\s*=\s*engine\s*;/.test(s))throw Error('Unknown bootstrap');
     res.end(s.replace(/\bcc\s*=\s*engine\s*;/,m=>m+'window.PvzDirectTouch.installEngine(engine);window.PvzWaveFix.installEngine(engine);'));return;
   }
-  if(rel==='/assets/main/index.js') {res.write('window.PvzDirectTouch.captureModules(System);window.PvzWaveFix.captureModules(System);\n');}
+  if(rel==='/assets/main/index.js') {
+    res.write("(function(){var cc=System.get(System.resolve('cc'));if(cc){window.PvzDirectTouch.installEngine(cc);"+
+      "window.PvzWaveFix.installEngine(cc);}})();window.PvzDirectTouch.captureModules(System);window.PvzWaveFix.captureModules(System);\n");
+  }
   fs.createReadStream(file).pipe(res);
 });
 (async()=>{
@@ -67,16 +71,11 @@ const server=http.createServer((req,res)=>{
     await page.waitForFunction(()=>window.System&&System.get('chunks:///_virtual/KeyListener.ts')?.KeyListener?.cp,null,{timeout:180000});
     // KeyListener is also created in splashScene, before resource loading finishes.
     await page.waitForFunction(()=>System.get(System.resolve('cc')).director.getScene()?.name==='mainScene',null,{timeout:180000});
-    await page.waitForFunction(()=>[...document.querySelectorAll('button')].some(b=>b.getClientRects().length),null,{timeout:60000});
+    await page.evaluate(()=>window.gpNext?.hide?.());
+    const updateClose=page.locator('dialog[open] .game-dialog-close');
+    await updateClose.waitFor({state:'visible',timeout:60000});
     await page.screenshot({path:path.join(output,'01-loaded.png')});
-    // Fresh profiles display the official update notes in a DOM modal above the canvas.
-    console.log('Visible HTML controls:',JSON.stringify(await page.locator('button').evaluateAll(nodes=>nodes.map(n=>({text:n.textContent.trim(),visible:!!n.getClientRects().length})))));
-    const htmlButtons=await page.locator('button').all();
-    const visibleButtons=[];
-    for(const button of htmlButtons)if(await button.isVisible())visibleButtons.push(button);
-    // The official modal close is an SVG-only button (no text/accessible name).
-    if(visibleButtons.length!==1)throw Error('Expected the one visible official update close button');
-    await visibleButtons[0].click();
+    await updateClose.click();
     console.log('Closed official update notes');
     const before=await page.evaluate(()=>({touch:PvzDirectTouch.state(),waveFix:PvzWaveFix.state(),
       scene:System.get(System.resolve('cc')).director.getScene()?.name,
@@ -367,6 +366,9 @@ const server=http.createServer((req,res)=>{
     fs.writeFileSync(path.join(output,'native-ui-check.json'),JSON.stringify({buttonPoints,buttonsHeld,buttonSurvivor,buttonsDone},null,2));
     await page.screenshot({path:path.join(output,'10-independent-ui-buttons.png')});
     console.log('PASS: built-in UI buttons preserve independent native touch IDs and emit one click each');
+
+    const toolResults=await verifyTools(page,startFinger,moveFinger,endFinger);
+    fs.writeFileSync(path.join(output,'tool-check.json'),JSON.stringify(toolResults,null,2));
 
     await page.evaluate(()=>{
       window.__gameExport=(file,name=file)=>System.get('chunks:///_virtual/'+file+'.ts')[name];

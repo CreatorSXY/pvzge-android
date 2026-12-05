@@ -39,9 +39,6 @@ import androidx.lifecycle.withResumed
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.util.zip.ZipEntry
-import java.util.zip.ZipFile
-import java.util.zip.ZipInputStream
 
 class GameActivity : AppCompatActivity() {
 
@@ -88,6 +85,9 @@ class GameActivity : AppCompatActivity() {
         exportScript = assets.open("android-export.js").bufferedReader().use { it.readText() }
         createNotificationChannel()
 
+        runCatching { GameResources.recover(filesDir) }.onFailure {
+            android.util.Log.e("Gardendless", "Could not recover previous game resources", it)
+        }
         val savedVersion = prefs.getInt("extracted_version", 0)
         startWithSaveProtection(savedVersion, BuildConfig.VERSION_CODE)
     }
@@ -127,8 +127,7 @@ class GameActivity : AppCompatActivity() {
             }
         } else {
             initializeWebView()
-            if (File(filesDir, "pvzge_web/index.html").isFile) setupWebview()
-            else checkAndExtractAssets(currentVersion, prefs)
+            openInstalledGame(currentVersion)
         }
     }
 
@@ -150,14 +149,12 @@ class GameActivity : AppCompatActivity() {
             setOnClickListener { exportAllPlayers() }
         }
         val continueButton = android.widget.Button(this).apply {
-            text = getString(R.string.save_continue_existing)
+            text = getString(R.string.save_continue_protected)
             tag = "save-protection-continue"
             isEnabled = false
             setOnClickListener {
                 protectingSave = false
-                // Keep the installed game's files. This wrapper update does not replace them.
-                if (File(filesDir, "pvzge_web/index.html").isFile) setupWebview()
-                else checkAndExtractAssets(currentVersion, prefs)
+                openInstalledGame(currentVersion)
             }
         }
         saveProtectionStatus = status
@@ -236,119 +233,48 @@ class GameActivity : AppCompatActivity() {
         }
     }
 
-    private fun checkAndExtractAssets(currentVersion: Int, sp: android.content.SharedPreferences) {
-        // Get total size for progress tracking
-        val zipPath = File(filesDir, "temp_game.zip")
-        try {
-            assets.open("pvzge_web.zip").use { input ->
-                zipPath.outputStream().use { input.copyTo(it) }
-            }
-        } catch (e: Exception) {
-            showExtractionError(currentVersion, sp)
+    private fun openInstalledGame(currentVersion: Int) {
+        val installed = File(filesDir, "pvzge_web")
+        if (!File(installed, "index.html").isFile) {
+            checkAndExtractAssets(currentVersion, prefs)
             return
         }
-
-        val zipFile = ZipFile(zipPath)
-        val totalEntries = zipFile.entries().toList().size
-        val totalSize = zipFile.entries().asSequence().map { it.size }.sum()
-        zipFile.close()
-
-        // Build extraction dialog with determinate progress
-        val progressLayout = android.widget.LinearLayout(this).apply {
-            orientation = android.widget.LinearLayout.VERTICAL
-            setPadding(50, 20, 50, 20)
+        val version = runCatching { GameResources.version(installed) }.getOrNull()
+        if (prefs.getInt("save_protection_version", 0) == currentVersion &&
+            GameResources.newer(BuildConfig.GAME_RESOURCE_VERSION, version)) {
+            showPreUpdateWarning(currentVersion, prefs)
+        } else {
+            setupWebview()
         }
-        val progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 100
-            progress = 0
-        }
-        val progressText = TextView(this).apply {
-            text = getString(R.string.unzipping)
-            setPadding(0, 10, 0, 0)
-        }
-        progressLayout.addView(progressBar)
-        progressLayout.addView(progressText)
+    }
 
+    private fun checkAndExtractAssets(currentVersion: Int, sp: android.content.SharedPreferences) {
+        val progress = ProgressBar(this).apply { isIndeterminate = true }
         extractionDialog = MaterialAlertDialogBuilder(this)
             .setTitle(R.string.unzipping)
-            .setMessage(getString(R.string.description) + "\nv" + packageManager.getPackageInfo(packageName, 0).versionName)
-            .setView(progressLayout)
+            .setMessage(getString(R.string.description) + "\nv" + BuildConfig.VERSION_NAME)
+            .setView(progress)
             .setCancelable(false)
-            .create()
-        extractionDialog?.show()
+            .show()
 
-        // Atomic extraction: extract to temp dir, swap on success, rollback on failure
-        lifecycleScope.launch(Dispatchers.IO) {
-            val destNew = File(filesDir, "pvzge_web_new")
-            val destCurrent = File(filesDir, "pvzge_web")
-            val destBackup = File(filesDir, "pvzge_web_backup")
-
-            try {
-                // Clean up stale temp dirs from previous failed attempts
-                destNew.deleteRecursively()
-                destBackup.deleteRecursively()
-
-                // Extract to temp directory first
-                var bytesExtracted = 0L
-                ZipInputStream(zipPath.inputStream()).use { zis ->
-                    var entry: ZipEntry? = zis.nextEntry
-                    while (entry != null) {
-                        val file = File(destNew, entry.name)
-                        if (entry.isDirectory) {
-                            file.mkdirs()
-                        } else {
-                            file.parentFile?.mkdirs()
-                            file.outputStream().use { zis.copyTo(it) }
-                            bytesExtracted += entry.size
-                        }
-                        // Update progress
-                        if (totalSize > 0) {
-                            val pct = ((bytesExtracted * 100) / totalSize).toInt()
-                            if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-                                withContext(Dispatchers.Main) {
-                                    progressBar.progress = pct
-                                    progressText.text = getString(R.string.extraction_progress, pct)
-                                }
-                            }
-                        }
-                        entry = zis.nextEntry
+        lifecycleScope.launch {
+            val extraction = withContext(Dispatchers.IO) {
+                runCatching {
+                    assets.open("pvzge_web.zip").use { archive ->
+                        GameResources.install(filesDir, archive, BuildConfig.GAME_RESOURCE_VERSION)
                     }
+                    sp.edit().putInt("extracted_version", currentVersion).commit()
                 }
-
-                // Atomic swap: backup old → move new into place → delete backup
-                if (destCurrent.exists()) {
-                    destCurrent.renameTo(destBackup)
-                }
-                val success = destNew.renameTo(destCurrent)
-                if (!success) throw IllegalStateException("Failed to rename extraction directory")
-                destBackup.deleteRecursively()
-
-                sp.edit().putInt("extracted_version", currentVersion).apply()
-                zipPath.delete()
-
-                if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-                    withContext(Dispatchers.Main) {
-                        extractionDialog?.dismiss()
-                        extractionDialog = null
-                        setupWebview()
-                        showExtractionNotification()
-                    }
-                }
-            } catch (e: Exception) {
-                e.printStackTrace()
-                // Rollback: restore backup if it exists
-                destNew.deleteRecursively()
-                if (destBackup.exists() && !destCurrent.exists()) {
-                    destBackup.renameTo(destCurrent)
-                }
-                zipPath.delete()
-                if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-                    withContext(Dispatchers.Main) {
-                        extractionDialog?.dismiss()
-                        extractionDialog = null
-                        showExtractionError(currentVersion, sp)
-                    }
-                }
+            }
+            extractionDialog?.dismiss()
+            extractionDialog = null
+            extraction.onSuccess {
+                webView.clearCache(true)
+                setupWebview()
+                showExtractionNotification()
+            }.onFailure {
+                android.util.Log.e("Gardendless", "Game resource install failed", it)
+                showExtractionError(currentVersion, sp)
             }
         }
     }
@@ -361,7 +287,11 @@ class GameActivity : AppCompatActivity() {
             .setPositiveButton(R.string.retry) { _, _ ->
                 checkAndExtractAssets(currentVersion, sp)
             }
-            .setNegativeButton(R.string.close_app) { _, _ -> finish() }
+            .setNegativeButton(
+                if (File(filesDir, "pvzge_web/index.html").isFile) R.string.save_continue_existing else R.string.close_app
+            ) { _, _ ->
+                if (File(filesDir, "pvzge_web/index.html").isFile) setupWebview() else finish()
+            }
             .setCancelable(false)
             .show()
     }
@@ -373,7 +303,7 @@ class GameActivity : AppCompatActivity() {
     private fun showPreUpdateWarning(currentVersion: Int, sp: android.content.SharedPreferences) {
         MaterialAlertDialogBuilder(this)
             .setTitle(R.string.update_title)
-            .setMessage(R.string.update_warning)
+            .setMessage(getString(R.string.game_resource_update_message, BuildConfig.GAME_RESOURCE_VERSION))
             .setPositiveButton(R.string.update_continue) { _, _ ->
                 checkAndExtractAssets(currentVersion, sp)
             }
@@ -505,7 +435,11 @@ class GameActivity : AppCompatActivity() {
                 }
                 if (request.url.path == "/assets/main/index.js") {
                     val source = response.data.bufferedReader().use { it.readText() }
-                    val prefix = "window.PvzDirectTouch && window.PvzDirectTouch.captureModules(System);\n" +
+                    val prefix = "(function(){var engine=System.get(System.resolve('cc'));if(!engine)return;" +
+                        "window.PvzPerformance && window.PvzPerformance.install(engine);" +
+                        "window.PvzDirectTouch && window.PvzDirectTouch.installEngine(engine);" +
+                        "window.PvzWaveFix && window.PvzWaveFix.installEngine(engine);})();\n" +
+                        "window.PvzDirectTouch && window.PvzDirectTouch.captureModules(System);\n" +
                         "window.PvzWaveFix && window.PvzWaveFix.captureModules(System);\n"
                     return WebResourceResponse(response.mimeType, response.encoding, (prefix + source).byteInputStream())
                 }
@@ -906,13 +840,11 @@ class GameActivity : AppCompatActivity() {
 
     private fun showGameResourceInfo() {
         val directory = File(filesDir, "pvzge_web")
-        val version = runCatching {
-            org.json.JSONObject(File(directory, "app-info.json").readText()).optString("Version")
-        }.getOrNull()?.takeIf { Regex("[0-9]+\\.[0-9]+\\.[0-9]+").matches(it) }
+        val version = runCatching { GameResources.version(directory) }.getOrNull()
             ?: runCatching {
-                Regex("<title>[^<]*?([0-9]+\\.[0-9]+\\.[0-9]+)[^<]*</title>", RegexOption.IGNORE_CASE)
-                    .find(File(directory, "index.html").readText())?.groupValues?.get(1)
-            }.getOrNull() ?: getString(R.string.game_resource_unknown)
+                org.json.JSONObject(File(directory, "app-info.json").readText()).optString("Version")
+            }.getOrNull()?.takeIf { Regex("[0-9]+\\.[0-9]+\\.[0-9]+").matches(it) }
+            ?: getString(R.string.game_resource_unknown)
         webView.evaluateJavascript("window.PvzWaveFix ? window.PvzWaveFix.state() : null") { raw ->
             val state = runCatching { org.json.JSONObject(raw) }.getOrNull()
             val status = when {

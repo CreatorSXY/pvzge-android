@@ -11,6 +11,7 @@ function setup(options={}) {
     events.push(e);
     if(options.mouseUI && e.type==='mousedown')ui.mouseDown=true;
     if(options.mouseUI && e.type==='mouseup')ui.mouseDown=false;
+    if(options.onMouse)options.onMouse(e,ui);
   } };
   class Vec2 { constructor(x = 0, y = 0) { this.x = x; this.y = y; } }
   class Vec3 extends Vec2 { constructor(x,y,z) { super(x,y); this.z = z; } }
@@ -30,9 +31,15 @@ function setup(options={}) {
     mouse:{},plantInHandLayer:{},paused:false,indexLocked:false,
     tryChangingIndex(i) { calls.push(['select',i]);
       if(i===-1 || i===this.index){this.index=-1;this.currentCF=null;return;}
+      if(i < -1){this.index=i;this.currentCF=null;return;}
       if(cards[i]?.ca.getSelectable()){this.index=i;this.currentCF=cards[i];this.willCostSun=cards[i].SUNCOST;}
     }
   };
+  class UIInGame {}
+  UIInGame.component = ui;
+  UIInGame.prototype.tryChangingIndex = ui.tryChangingIndex;
+  delete ui.tryChangingIndex;
+  Object.setPrototypeOf(ui, UIInGame.prototype);
   let sun = options.sun ?? 150;
   const freePool=['free-a','free-b'].map((Type,i)=>({Type,node:node({x:400+i*65,y:420}),SUNCOST:0,ca:{free:true,getSelectable:()=>true}}));
   const Conveyor={component:{node:node(),getCards:()=>options.free?freePool:[],chooseCard(cf){
@@ -62,7 +69,7 @@ function setup(options={}) {
   const api=context.PvzDirectTouch;
   const system={register(name,deps,declare){declare((k,v)=>v,{}).execute();return name;}};
   api.captureModules(system);
-  for(const [name,value] of Object.entries({UIInGame:{component:ui},Mouse,Square,LevelPlay,Conveyor,SunCount:{get Value(){return sun;}}})) {
+  for(const [name,value] of Object.entries({UIInGame,Mouse,Square,LevelPlay,Conveyor,SunCount:{get Value(){return sun;}}})) {
     const module={UIInGame:'UI',Mouse:'Mouse',Square:'Square',LevelPlay:'levelController',SunCount:'SunCount',Conveyor:'Conveyor'}[name];
     system.register('chunks:///_virtual/'+module+'.ts',[],publish=>({execute(){publish(name,value);}}));
   }
@@ -81,6 +88,66 @@ function setup(options={}) {
 test('tap card then first tap on a new cell plants once without any DOM mouse events',()=>{
   const s=setup();s.tap([60,60]);assert.equal(s.ui.index,0);assert.equal(s.placed.length,0);
   s.tap([210,210]);assert.deepEqual(s.placed,[[1,1]]);assert.equal(s.sun,50);assert.equal(s.events.length,0);
+});
+test('plant food selected by the game sends a cooling seed card to its original press handler',()=>{
+  let used = 0;
+  const s = setup({onMouse(event,ui) {
+    if(event.type !== 'mousedown' || event.clientX !== 60 || ui.index !== -3)return;
+    ui.cards.cardsUIUpper[0].CD = 0;
+    ui.tryChangingIndex(-1);
+    used++;
+  }});
+  s.ui.cards.cardsUIUpper[0].CD = 20;
+  s.ui.cards.cardsUIUpper[1].CD = 20;
+  s.ui.tryChangingIndex(-3);
+  s.tap([60,60]);
+  assert.equal(used,1);
+  assert.equal(s.ui.cards.cardsUIUpper[0].CD,0);
+  assert.equal(s.ui.cards.cardsUIUpper[1].CD,20);
+  assert.equal(s.ui.index,-1);
+  assert.deepEqual(s.placed,[]);
+});
+test('ending a tool between events invalidates its old press and leaves the next tap neutral',()=>{
+  const presses = [];
+  const s = setup({onMouse(event,ui) {
+    if(event.type === 'mousedown')presses.push([event.clientX,ui.index]);
+  }});
+  const held = [210,210,1];
+  s.ui.tryChangingIndex(-5);
+  s.touch('touchstart',[held]);
+  s.ui.tryChangingIndex(-1);
+  const moved = [230,230,1], next = [260,260,2];
+  s.touch('touchmove',[moved]);
+  s.touch('touchstart',[moved,next],[next]);
+  s.touch('touchend',[next],[moved]);
+  s.touch('touchend',[],[next]);
+  assert.deepEqual(presses,[[210,-5],[260,-1]]);
+  assert.equal(s.ui.index,-1);
+  assert.equal(s.api.state().contacts,0);
+});
+test('a stale tool release cannot restore an old tool or replace a surviving card drag',()=>{
+  const s = setup({sun:300});
+  const tool = [210,210,1], card = [60,60,2], lawn = [270,270,2];
+  s.ui.tryChangingIndex(-5);
+  s.touch('touchstart',[tool]);
+  s.ui.tryChangingIndex(-1);
+  s.touch('touchstart',[tool,card],[card]);
+  s.touch('touchmove',[tool,lawn],[lawn]);
+  s.touch('touchend',[lawn],[tool]);
+  assert.equal(s.api.state().fingers,1);
+  s.touch('touchend',[],[lawn]);
+  assert.deepEqual(s.placed,[[2,2]]);
+  assert.equal(s.ui.index,-1);
+});
+test('dragging a seed can replace an armed shovel without synthetic planting clicks',()=>{
+  const s = setup();
+  s.ui.tryChangingIndex(-2);
+  s.touch('touchstart',[[60,60]]);
+  s.touch('touchmove',[[270,270]]);
+  s.touch('touchend',[],[[270,270]]);
+  assert.deepEqual(s.placed,[[2,2]]);
+  assert.equal(s.ui.index,-1);
+  assert.deepEqual(s.events,[]);
 });
 test('drag updates preview immediately but commits only on release',()=>{
   const s=setup();s.touch('touchstart',[[60,60]]);s.touch('touchmove',[[270,270]]);
