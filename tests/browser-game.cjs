@@ -427,8 +427,12 @@ const server=http.createServer((req,res)=>{
       __activeGameComponent('SettingWindow').node.active=false;
       __gameExport('KeyListener').GoToArcadePlantDecoding();
     });
-    await page.waitForFunction(()=>__activeGameComponent('ArcadeDecodingPlants')?.MergedCards.length>=2 &&
-      !__activeGameComponent('ArcadeDecodingPlants').confirming,null,{timeout:90000});
+    await page.waitForFunction(()=>{
+      const puzzle=__activeGameComponent('ArcadeDecodingPlants');
+      const splash=__gameExport('KeyListener').cp?.screenSplash?.node;
+      return puzzle?.MergedCards.length>=2 && !puzzle.confirming &&
+        !puzzle.door?.activeInHierarchy && !splash?.activeInHierarchy;
+    },null,{timeout:90000});
     const puzzle=await page.evaluate(()=>{
       const c=__activeGameComponent('ArcadeDecodingPlants');
       const result=__gameExport('ArcadeDecodingPlants','ArcadeDecodingMatchingResultEnum');
@@ -444,7 +448,8 @@ const server=http.createServer((req,res)=>{
     if((await puzzleContents())[0]!==puzzle[0].plant)throw Error('A single release cleared the puzzle slot early');
     await endFinger(72);
     const cleared=await puzzleContents();
-    if(cleared[0]!=='' || cleared[1]!==puzzle[1].plant)throw Error('Puzzle chord did not clear only its first slot');
+    if(cleared[0]!=='' || cleared[1]!==puzzle[1].plant)
+      throw Error('Puzzle chord did not clear only its first slot: '+JSON.stringify({puzzle,cleared}));
     await startFinger(71,puzzle[1].point);
     await startFinger(72,puzzle[0].point);
     await endFinger(72);
